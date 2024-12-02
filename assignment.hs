@@ -1,0 +1,376 @@
+import System.Random
+import Data.List (sortBy, findIndices)
+import Data.Maybe
+
+import Foreign (toBool)
+import qualified Data.Type.Bool
+
+--Data type for suits
+--Data type for ranks.
+--Data type for cards which has both a suit and a rank.
+--Deck variable / function which has a list of cards.
+
+data Suit = Hearts | Diamonds | Spades | Clubs 
+            deriving (Read, Show, Enum, Eq, Ord)
+
+data Rank = Two | Three | Four | Five | Six | Seven | Eight | Nine | Ten | Jack | Queen | King | Ace
+            deriving (Read, Show, Enum, Eq, Ord)
+
+data Card = Card { suit :: Suit, rank ::Rank  } deriving (Show)
+
+deck :: [Card]
+deck = [ Card suit rank |  suit <- enumFrom Hearts, rank <- enumFrom Two]
+
+--Main function takes in argument deck and returns IO()
+
+displayDeck :: [Card] -> IO()
+
+displayDeck [] = putStrLn ""
+displayDeck (card:restOfDeck) = do 
+                             putStrLn (show card)
+                             displayDeck restOfDeck
+
+--Data type for player, need to store their name, hand, chips, dealer or not, different playing behaviours.
+--REFACTORING TO DO: Add Different player behaviours.
+data PlayerStrategy = RandomPlayer | PassivePlayer | AggressivePlayer | SmartPlayer
+
+newtype Chips = Chips Int deriving (Show, Eq)
+data Player = Player {name :: String, hand :: [Card], chips :: Chips, dealer :: Bool} deriving (Show)
+
+--playerBet is a int, chip tuples. Maps an index where the player sits at to their bet.
+data PlayerBet = PlayerBet { index :: Int, betChips :: Chips}
+data ActiveBets = ActiveBets [PlayerBet]
+
+data GameState = GameState {activePlayers :: [Player], gameDeck :: [Card], communityCards :: [Card], pot :: Chips, 
+gameBets :: ActiveBets, dealerPosition :: Int, smallBlind :: Int, bigBlind :: Int}
+
+cmp :: (a, Int) -> (a, Int) -> Ordering
+cmp (_,y1) (_,y2) = compare y1 y2
+shuffledDeck:: [Card]
+shuffledDeck= [card | (card, _) <- sortBy cmp (zip deck randomNumbers)]
+ where 
+  randomNumbers = randoms (mkStdGen 1234) :: [Int]
+
+dealCards :: Int -> [Card] -> ([Card], [Card])
+dealCards n deck = splitAt n deck
+
+data Ranking = HighCard | OnePair | TwoPair | ThreeOfAKind | Straight | Flush | FullHouse | FourOfAKind | StraightFlush | RoyalFlush 
+ deriving (Eq, Enum, Show, Ord)
+
+isRoyalFlush :: [Card] -> Bool
+isRoyalFlush cards | length cards < 5 = False
+isRoyalFlush [cardOne,cardTwo,cardThree,cardFour,cardFive]  = 
+
+            sameSuit [cardOne, cardTwo, cardThree, cardFour, cardFive]
+            && rank cardOne == Ten
+            && rank cardTwo == Jack
+            && rank cardThree == Queen
+            && rank cardFour == King
+            && rank cardFive == Ace
+
+--Returns sorted enum list of cards.
+cardsToEnum :: [Card] -> [Int]
+cardsToEnum cards = [fromEnum (rank card) | card <- sortCardHand cards]
+
+consecutiveCards :: [Card] -> Bool
+consecutiveCards cards = answer
+                          where
+                           enumSortedCards = cardsToEnum cards
+                           firstElem = head enumSortedCards
+                           lastElem = last enumSortedCards
+                           answer = (sum [firstElem..lastElem] ) == (sum enumSortedCards)
+
+--We can check if cards are consecutive by sorting cards by rank, then converting them into list of enum ints.
+--Take the first and last value of that list,
+
+isStraightFlush :: [Card] -> Bool
+isStraightFlush cards = (sameSuit cards) && (consecutiveCards cards)
+
+-- isFourOfAKind :: [Card] -> [Rank]-> Bool
+-- isFourOfAKind [lastCard] differentRanks | length differentRanks <= 2 = True
+--                                         | otherwise = False
+--                                            where differentRanks = ((rank x):differentRanks)
+ 
+
+-- isFourOfAKind (x:restOfCards) differentRanks = isFourOfAKind restOfCards ((rank x):differentRanks)
+isXOfAKind :: [Card] -> [Card] -> Int -> Maybe Rank
+isXOfAKind originalDeck [] y = Nothing
+isXOfAKind originalDeck (x:restOfCards)  y | length (findIndices (\card -> rank card == rank x) originalDeck ) == y = Just (rank x)
+                                           | otherwise = isXOfAKind originalDeck restOfCards y
+
+--Is any pair should be implemented to check for pairs of any rank
+isXOfAKindExcludingRank :: [Card] -> [Card] -> Int -> Rank-> Maybe Rank
+isXOfAKindExcludingRank originalDeck [] y rankToExclude = Nothing
+isXOfAKindExcludingRank originalDeck (x:restOfCards) y rankToExclude = 
+                                                                        if (rank x /= rankToExclude && instances >= y) then
+                                                                            Just (rank x)
+                                                                        else 
+                                                                            isXOfAKindExcludingRank originalDeck restOfCards y rankToExclude
+                                                                        where 
+                                                                         instances = length (findIndices (\card -> rank card == rank x) originalDeck )
+
+    -- result = if (rank x /= rankToExclude && instances >= y) 
+    --     || isXOfAKindExcludingRank originalDeck restOfCards y rankToExclude 
+    --         where
+    --          instances = length (findIndices (\card -> rank card == rank x) originalDeck )
+
+
+isFullHouse :: [Card] -> Bool
+isFullHouse cards = answer
+                    where
+                        possibleRank = isXOfAKind cards cards 3 
+                        answer = isJust(possibleRank) && isJust(isXOfAKindExcludingRank cards cards 2 (fromJust possibleRank))
+
+isFlush :: [Card] -> Bool
+isFlush cards = sameSuit cards
+
+isTwoPair :: [Card] -> Bool
+isTwoPair cards = answer 
+                   where 
+                    possibleRank = isXOfAKind cards cards 2
+                    answer = isJust(possibleRank) && isJust(isXOfAKindExcludingRank cards cards 2 (fromJust possibleRank))
+
+cmpCard :: Card -> Card -> Ordering
+cmpCard cardOne cardTwo = compare (rank cardOne) (rank cardTwo)
+
+--For each card index in the deck, we split the deck on both sides of it, merge them.
+--Then calculate a random index to insert it into, split the deck at this index and insert it here.
+sortCardHand :: [Card] -> [Card]
+sortCardHand cards = sortBy cmpCard cards
+
+--Always sort the card list first.
+
+--Test data for card hands.
+testCardHand = [Card Hearts Ace, Card Hearts King, Card Hearts Queen, Card Hearts Jack, Card Hearts Ten]
+consecutiveTestCardHand = [Card Hearts Two, Card Hearts Three, Card Hearts Four, Card Hearts Seven, Card Hearts Six]
+testBadCardHand = [Card Hearts Ace, Card Hearts Queen, Card Hearts Queen, Card Hearts Jack, Card Spades Ten]
+
+sameSuit :: [Card] -> Bool
+sameSuit [x,y] = suit x == suit y
+sameSuit (x:y:cards) = suit x == suit y && sameSuit (y:cards)
+
+evaluateHand :: [Card] -> Ranking
+evaluateHand cards | isRoyalFlush sortedCards = RoyalFlush
+                   | isStraightFlush sortedCards = StraightFlush
+                   | isJust(isXOfAKind cards cards 4) = FourOfAKind
+                   | isFullHouse cards = FullHouse --Doesn't need sorted cards.
+                   | isFlush cards = Flush
+                   | consecutiveCards sortedCards = Straight
+                   | isJust(isXOfAKind cards cards 3) = ThreeOfAKind
+                   | isTwoPair cards = TwoPair
+                   | isJust(isXOfAKind cards cards 2) = OnePair
+                   | otherwise = HighCard
+                    where sortedCards = sortCardHand cards
+
+cmpPlayer :: Player -> Player-> Ordering
+cmpPlayer playerOne playerTwo = compare (evaluateHand (hand playerOne)) (evaluateHand (hand playerTwo))
+
+allCardsOfNotRank :: [Card] -> Rank -> [Card] -> [Card]
+allCardsOfNotRank [] excludeRank builtUpList = builtUpList
+allCardsOfNotRank (x:restOfCards) excludeRank builtUpList = resultCards
+                                       where 
+                                        resultCards | rank x /= excludeRank = allCardsOfNotRank restOfCards excludeRank builtUpList++[x]
+                                                    | otherwise = allCardsOfNotRank restOfCards excludeRank builtUpList
+
+-- Functions below to determine the winner between two tied players given the type of hand they both have.
+--If below functions return Nothing, it means its a tie.
+compareTieStraightFlush :: Player -> Player -> Maybe Player
+compareTieStraightFlush playerOne playerTwo = answer
+    where
+    playerOneHand = reverse (sortCardHand (hand playerOne))
+    playerTwoHand = reverse (sortCardHand (hand playerTwo))
+    playerOneHighCard = rank (head playerOneHand)
+    playerTwoHighCard = rank (head playerTwoHand)
+    answer | playerOneHighCard == playerTwoHighCard
+                = Nothing
+           | playerOneHighCard > playerTwoHighCard 
+                = Just playerOne
+           | otherwise = Just playerTwo
+
+compareTieXOfAKindNoKickers:: Player -> Player -> Int -> Maybe Player
+compareTieXOfAKindNoKickers playerOne playerTwo x = answer
+ where
+    playerOneKindRank = fromJust (isXOfAKind (hand playerOne) (hand playerOne) x)
+    playerTwoKindRank = fromJust (isXOfAKind (hand playerTwo) (hand playerTwo) x)
+    answer | playerOneKindRank > playerTwoKindRank 
+             = Just playerOne
+           | playerOneKindRank < playerTwoKindRank 
+             = Just playerTwo
+           | otherwise = playerTwoResult 
+             where  
+                playerOneKickerRank = rank (head (allCardsOfNotRank (hand playerOne) playerOneKindRank []))
+                playerTwoKickerRank = rank (head (allCardsOfNotRank (hand playerTwo) playerTwoKindRank []))
+                playerTwoResult | playerOneKickerRank > playerTwoKickerRank 
+                                   = Just playerOne 
+                                 | playerOneKickerRank < playerTwoKickerRank
+                                   = Just playerTwo
+                                 | otherwise = Nothing
+
+compareTieFourOfAKind :: Player -> Player -> Maybe Player
+compareTieFourOfAKind playerOne playerTwo = compareTieXOfAKindNoKickers playerOne playerTwo 4
+
+compareTieXOfAKind :: Player -> Player -> Int -> Maybe Player
+compareTieXOfAKind playerOne playerTwo x = winner
+                                              where
+                                                playerOneKindRank = fromJust(isXOfAKind (hand playerOne) (hand playerOne) x)
+                                                playerTwoKindRank = fromJust(isXOfAKind (hand playerTwo) (hand playerTwo) x)
+                                                playerOneKickers = allCardsOfNotRank (hand playerOne) playerOneKindRank []
+                                                playerTwoKickers = allCardsOfNotRank (hand playerTwo) playerTwoKindRank []
+                                                winner = 
+                                                   determineWinnerViaKickers (playerOne, playerOneKickers) (playerTwo, playerTwoKickers)
+
+compareTieThreeOfAKind :: Player -> Player -> Maybe Player 
+compareTieThreeOfAKind playerOne playerTwo = compareTieXOfAKind playerOne playerTwo 3
+
+compareTieFullHouse :: Player -> Player -> Maybe Player
+compareTieFullHouse playerOne playerTwo = compareTieXOfAKindNoKickers playerOne playerTwo 3
+
+compareTieFlush :: Player -> Player -> Maybe Player
+compareTieFlush playerOne playerTwo = 
+    determineWinnerViaKickers (playerOne, reverse (sortCardHand (hand playerOne))) 
+                   (playerTwo, reverse(sortCardHand (hand playerTwo)))
+
+compareTieTwoPair :: Player -> Player -> Maybe Player
+compareTieTwoPair playerOne playerTwo = winner
+                                         where
+ --Need to determine first pair's rank and remove this from both players hands
+
+  playerOneFirstPairRank = fromJust (isXOfAKind (hand playerOne) (hand playerTwo) 2)
+  playerTwoFirstPairRank = fromJust (isXOfAKind (hand playerTwo) (hand playerTwo) 2)
+  playerOneCardsExcludingFirstPair = allCardsOfNotRank (hand playerOne) playerOneFirstPairRank []
+  playerTwoCardsExcludingFirstPair = allCardsOfNotRank (hand playerTwo) playerTwoFirstPairRank []
+  playerOneSecondPairRank = fromJust (isXOfAKind playerOneCardsExcludingFirstPair playerOneCardsExcludingFirstPair 2)
+  playerTwoSecondPairRank = fromJust (isXOfAKind playerTwoCardsExcludingFirstPair playerTwoCardsExcludingFirstPair 2)
+
+  --Compare p1 and p2 highest ranks against each other.
+  pOnesRanks = [playerOneFirstPairRank, playerOneSecondPairRank]
+  pTwosRanks = [playerTwoFirstPairRank, playerTwoSecondPairRank]
+
+  pOneKickerCard =  head (allCardsOfNotRank playerOneCardsExcludingFirstPair playerOneSecondPairRank [])
+  pTwoKickerCard =  head (allCardsOfNotRank playerTwoCardsExcludingFirstPair playerTwoSecondPairRank [])
+
+  winner | maximum pOnesRanks > maximum pTwosRanks = Just playerOne
+         | maximum pOnesRanks < maximum pTwosRanks = Just playerTwo
+         | minimum pOnesRanks > minimum pTwosRanks = Just playerOne
+         | minimum pOnesRanks < minimum pTwosRanks = Just playerTwo
+         | rank pOneKickerCard > rank pTwoKickerCard = Just playerOne
+         | rank pOneKickerCard < rank pTwoKickerCard = Just playerTwo
+         | otherwise = Nothing
+
+compareOnePair :: Player -> Player -> Maybe Player
+compareOnePair playerOne playerTwo = compareTieXOfAKind playerOne playerTwo 2
+
+--Partial function however, requires reversed and sorted input to work.
+--Helper function if all other special cases considered, we take remaining kicker cards and determine winner.
+determineWinnerViaKickers :: (Player, [Card]) -> (Player, [Card]) -> Maybe Player
+determineWinnerViaKickers (_, []) (_, []) = Nothing --Reached the end of both players hands.
+determineWinnerViaKickers (playerOne, x:restOfHandOne) (playerTwo, y:restOfHandTwo) | rank x > rank y = Just playerOne
+                                                                            | rank x < rank y = Just playerTwo
+                                                                            | otherwise =
+ determineWinnerViaKickers (playerOne, restOfHandOne) (playerTwo, restOfHandTwo)
+
+--Test for this
+pChips = Chips 10
+p = Player "A" [Card Hearts Ten, Card Spades Ten, Card Hearts Jack, 
+               Card Diamonds Jack, Card Diamonds Six] pChips False
+q = Player "B" [Card Diamonds Ten, Card Clubs Ten, 
+               Card Diamonds Queen, Card Spades Queen, Card Diamonds Seven] pChips False
+
+-- Two pairs test 
+testForKickerCards = [Card Hearts Five, Card Diamonds Five, Card Diamonds Six, Card Spades Six, Card Clubs Seven]
+-- print :: String -> IO()
+-- print word = putStrLn
+determineBestPlayer :: Player -> Player -> Maybe Player--Takes two players and returns the player with the better hand.(&&)
+determineBestPlayer playerOne playerTwo = winner
+    where
+    winner | evaluateHand (hand playerOne) > evaluateHand (hand playerTwo) =
+                Just playerOne
+            | evaluateHand (hand playerOne ) < evaluateHand (hand playerTwo) = 
+                Just playerTwo
+            | otherwise = playerTwoResult
+                where
+                evaluatedHand = evaluateHand (hand playerOne)
+                playerTwoResult | evaluatedHand == StraightFlush || evaluatedHand == Straight
+                                    = compareTieStraightFlush playerOne playerTwo
+                                    | evaluatedHand == FourOfAKind
+                                    = compareTieFourOfAKind playerOne playerTwo
+                                    | evaluatedHand == FullHouse
+                                    = compareTieFullHouse playerOne playerTwo
+                                    | evaluatedHand == Flush || evaluatedHand == HighCard
+                                    = compareTieFlush playerOne playerTwo
+                                    | evaluatedHand == ThreeOfAKind || evaluatedHand == OnePair
+                                    = compareTieThreeOfAKind playerOne playerTwo
+                                    | evaluatedHand == TwoPair
+                                    = compareTieTwoPair playerOne playerTwo
+                                    | evaluatedHand == RoyalFlush
+                                    = Nothing
+a = Player "A" [Card Hearts Ten, Card Spades Ten, Card Hearts Jack, 
+               Card Diamonds Jack, Card Diamonds Six] pChips False
+b = Player "B" [Card Diamonds Ten, Card Clubs Ten, 
+               Card Clubs Jack, Card Spades Jack, Card Clubs Six] pChips False           
+c = Player "C" [Card Spades Five, Card Clubs Five,
+               Card Spades Five, Card Spades Three, Card Spades Two] pChips False            
+
+determineWinner :: [Player] -> [Player] -> [Player]
+determineWinner [] winners = winners
+determineWinner (x:restOfPlayers) winners = answer
+                                             where
+                                                answer | null winners =
+                                                    determineWinner restOfPlayers (winners ++[x])
+                                                       | isNothing result = 
+                                                    determineWinner restOfPlayers (winners ++[x])
+                                                       | isJust result && ( (name (fromJust result)) == name x) =
+                                                    determineWinner restOfPlayers [x]
+                                                       | isJust result && ( (name (fromJust result)) == headOfList) =
+                                                    determineWinner restOfPlayers winners
+                                                 where 
+                                                  result = determineBestPlayer x (head winners)
+                                                  headOfList = name (head winners)
+
+setPlayerCards :: Player -> [Card] -> Player
+setPlayerCards player playerNewHand 
+ = player {hand = playerNewHand}
+
+updateStatePlayers :: GameState -> [Player] -> GameState 
+updateStatePlayers gameState updatedPlayers = gameState {activePlayers = updatedPlayers}
+
+updateStateDeck :: GameState -> [Card] -> GameState
+updateStateDeck gameState updatedDeck = gameState {gameDeck = updatedDeck}
+
+-- data PlayerBet = PlayerBet { index :: Int, betChips :: Chips}
+-- data ActiveBets = ActiveBets [PlayerBet]
+
+-- data GameState = GameState {activePlayers :: [Player], gameDeck :: [Card], communityCards :: [Card], pot :: Chips, 
+-- gameBets :: ActiveBets, dealerPosition :: Int, smallBlind :: Int, bigBlind :: Int}
+
+--Deck, list of players, returns modified list of players and modified deck.
+dealHoleCards :: [Card] -> [Player] -> ([Card], [Player]) -> ([Card], [Player])
+dealHoleCards _ [] builtUpData = builtUpData --We've gone through all players, return updated data.
+dealHoleCards deck (x:restOfPlayers) (newDeck, newPlayers) = dealHoleCards updatedDeck restOfPlayers (updatedDeck,newPlayers++[updatedPlayer])
+ where 
+  result = dealCards 2 deck
+  updatedDeck = snd result
+  updatedPlayer = setPlayerCards x (fst result)
+
+--preflopround
+preFlopRound :: GameState -> GameState
+preFlopRound gameState = answer         
+ where 
+  
+  --Deal 2 cards to each player.
+  cardsAndPlayers = dealHoleCards (gameDeck gameState) (activePlayers gameState) ([],[])
+  newGameState0 = updateStateDeck gameState (fst cardsAndPlayers)
+  newGameState1= updateStatePlayers newGameState0 (snd cardsAndPlayers) 
+  --Set big blind, small blind and actual dealer.
+  
+
+-- bettingRound :: GameState -> GameState
+-- bettingRound gameState = answer 
+--  where
+  --Within each betting round
+
+main :: IO()
+main = do
+        displayDeck shuffledDeck
+
+
