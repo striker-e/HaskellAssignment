@@ -1,9 +1,10 @@
 import System.Random
 import Data.List (sortBy, findIndices)
 import Data.Maybe
-
+import Debug.Trace
 import Foreign (toBool)
 import qualified Data.Type.Bool
+import Control.Monad
 
 --Data type for suits
 --Data type for ranks.
@@ -34,22 +35,24 @@ displayDeck (card:restOfDeck) = do
 --REFACTORING TO DO: Add Different player behaviours.
 data PlayerStrategy = RandomPlayer | PassivePlayer | AggressivePlayer | SmartPlayer
 
-newtype Chips = Chips Int deriving (Show, Eq)
-data Player = Player {name :: String, hand :: [Card], chips :: Chips, dealer :: Bool} deriving (Show)
+newtype Chips = Chips Int deriving (Show, Eq, Num, Ord)
+data Player = Player {name :: String, hand :: [Card], chips :: Chips, dealer :: Bool, active :: Bool} deriving (Show)
 
 --playerBet is a int, chip tuples. Maps an index where the player sits at to their bet.
-data PlayerBet = PlayerBet { index :: Int, betChips :: Chips}
-data ActiveBets = ActiveBets [PlayerBet]
+-- data PlayerBet = PlayerBet { index :: Int, betChips :: Chips} deriving (Show)
+-- data ActiveBets = ActiveBets [PlayerBet] deriving (Show)
 
 data GameState = GameState {activePlayers :: [Player], gameDeck :: [Card], communityCards :: [Card], pot :: Chips, 
-gameBets :: ActiveBets, dealerPosition :: Int, smallBlind :: Int, bigBlind :: Int}
+gameBets :: [Chips], dealerPosition :: Int, smallBlind :: Int, bigBlind :: Int, highestBet :: Chips} deriving (Show)
 
 cmp :: (a, Int) -> (a, Int) -> Ordering
 cmp (_,y1) (_,y2) = compare y1 y2
-shuffledDeck:: [Card]
-shuffledDeck= [card | (card, _) <- sortBy cmp (zip deck randomNumbers)]
- where 
-  randomNumbers = randoms (mkStdGen 1234) :: [Int]
+shuffledDeck :: IO [Card]
+shuffledDeck= do
+  gen <- newStdGen
+  let randomNumbers = randoms gen :: [Int]
+  return [card | (card, _) <- sortBy cmp (zip deck randomNumbers)] 
+  -- randomNumbers = randoms (mkStdGen 1234) :: [Int]
 
 dealCards :: Int -> [Card] -> ([Card], [Card])
 dealCards n deck = splitAt n deck
@@ -303,13 +306,7 @@ determineBestPlayer playerOne playerTwo = winner
                                     | evaluatedHand == TwoPair
                                     = compareTieTwoPair playerOne playerTwo
                                     | evaluatedHand == RoyalFlush
-                                    = Nothing
-a = Player "A" [Card Hearts Ten, Card Spades Ten, Card Hearts Jack, 
-               Card Diamonds Jack, Card Diamonds Six] pChips False
-b = Player "B" [Card Diamonds Ten, Card Clubs Ten, 
-               Card Clubs Jack, Card Spades Jack, Card Clubs Six] pChips False           
-c = Player "C" [Card Spades Five, Card Clubs Five,
-               Card Spades Five, Card Spades Three, Card Spades Two] pChips False            
+                                    = Nothing         
 
 determineWinner :: [Player] -> [Player] -> [Player]
 determineWinner [] winners = winners
@@ -337,6 +334,12 @@ updateStatePlayers gameState updatedPlayers = gameState {activePlayers = updated
 updateStateDeck :: GameState -> [Card] -> GameState
 updateStateDeck gameState updatedDeck = gameState {gameDeck = updatedDeck}
 
+updatePlayerChips :: Player -> Chips -> Player
+updatePlayerChips player updatedChips= player {chips = updatedChips}
+
+updateStateBet :: GameState -> Chips -> GameState
+updateStateBet gameState updatedHighestBet = gameState {highestBet = updatedHighestBet}
+
 -- data PlayerBet = PlayerBet { index :: Int, betChips :: Chips}
 -- data ActiveBets = ActiveBets [PlayerBet]
 
@@ -352,25 +355,243 @@ dealHoleCards deck (x:restOfPlayers) (newDeck, newPlayers) = dealHoleCards updat
   updatedDeck = snd result
   updatedPlayer = setPlayerCards x (fst result)
 
---preflopround
-preFlopRound :: GameState -> GameState
-preFlopRound gameState = answer         
- where 
-  
-  --Deal 2 cards to each player.
-  cardsAndPlayers = dealHoleCards (gameDeck gameState) (activePlayers gameState) ([],[])
-  newGameState0 = updateStateDeck gameState (fst cardsAndPlayers)
-  newGameState1= updateStatePlayers newGameState0 (snd cardsAndPlayers) 
-  --Set big blind, small blind and actual dealer.
-  
+getNthPlayer :: (GameState, Int) -> Player
+setNthPlayer :: (Player, Int, GameState) -> GameState
 
--- bettingRound :: GameState -> GameState
--- bettingRound gameState = answer 
---  where
-  --Within each betting round
+getNthPlayer (gameState,n)= nthPlayer 
+ where 
+  allPlayers = activePlayers gameState
+  (before, nthPlayer:after) = splitAt n allPlayers
+
+setNthPlayer (updatedPlayer, n, gameState) = updatedGameState 
+ where 
+  allPlayers = activePlayers gameState
+  (before, _:after) = splitAt n allPlayers
+  updatedGameState = updateStatePlayers gameState (before ++ [updatedPlayer] ++ after)
+
+getNthBet :: (GameState, Int) -> Chips
+setNthBet :: (Chips, Int, GameState) -> GameState
+setGameBets :: (GameState, [Chips]) -> GameState
+
+setGameBets (gameState, updatedChipList) = gameState { gameBets = updatedChipList}
+
+getNthBet (gameState,n) | n > (length allChips)-1 = nthBet
+                        | otherwise = nthBet
+ where 
+  allChips = gameBets gameState
+  (before, nthBet:after) = splitAt n allChips
+
+setNthBet (updatedBet, n, gameState) = updatedGameState 
+ where 
+  allChips = gameBets gameState
+  (before, nthChip:after) = splitAt n allChips
+  updatedGameState = setGameBets (gameState, (before ++ [updatedBet] ++ after))
+-- setNthPlayerDealerValue :: (GameState, Int) -> GameState
+-- setNthPlayerDealerValue = updatedGameState 
+--  where 
+--   players = activePlayers updatedGameState
+
+--Returns updated player list.
+updateNthPlayerMinusChips :: Int -> [Player] -> Chips -> [Player]
+updateNthPlayerMinusChips n players newChip = before ++ [updatedPlayer] ++ after
+ where 
+  (before, nthPlayer:after) = splitAt n players
+  updatedChipCount = max zeroChips ((chips nthPlayer) - newChip) --Minimum chips player can have is 0.
+  updatedPlayer = updatePlayerChips nthPlayer updatedChipCount
+
+--Makes nth player 
+--add FOLD laer
+data PlayerAction =  Call | Raise | Fold
+    deriving (Enum, Bounded, Show, Eq)
+
+getRandomPlayerAction :: IO PlayerAction
+getRandomPlayerAction = do
+    randomIndex <- randomRIO (fromEnum (minBound :: PlayerAction), fromEnum (maxBound :: PlayerAction))
+    return $ toEnum randomIndex
+
+--Return nothing if the player fails to bet this much.
+callPlayer :: (Int, GameState) -> Maybe GameState
+callPlayer (n, gameState) | playerBalance >= amountToPay = 
+                            let updatedPlayer = player { chips = (playerBalance - amountToPay)}
+                                updatedGameState = setNthPlayer(updatedPlayer, n,gameState)
+                                updatedGameState0 = updatedGameState{ pot = (pot updatedGameState) + amountToPay}
+                                updatedGameState1 = setNthBet(highestBet gameState, n, gameState)
+                            in trace "Player had enough chips" Just updatedGameState 
+                          | playerBalance < amountToPay = Nothing
+                          where 
+                            playersCurrentBet = getNthBet(gameState,n)
+                            amountToPay = (highestBet gameState) - playersCurrentBet
+                            player = getNthPlayer(gameState, n)
+                            playerBalance = chips player
+
+
+-- callPlayer (player,highestBetSoFar) | chips player >= highestBetSoFar = 
+--                                       trace ("Player has enough chips" ++ show (Just (head (updateNthPlayerMinusChips 0 [player] (highestBetSoFar)))) )
+--                                             Just (head (updateNthPlayerMinusChips 0 [player] (highestBetSoFar)))
+--                                     | otherwise = Nothing
+
+
+raisePlayer :: (Int, GameState) -> Maybe GameState
+raisePlayer (n, gameState) | playerBalance >= amountToPay = 
+                             let updatedPlayer = player {chips = (playerBalance - amountToPay)}
+                                 updatedGameState = setNthPlayer(updatedPlayer, n, gameState)
+                                 updatedGameState0 = updatedGameState{pot = (pot updatedGameState) + amountToPay}
+                                 updatedHighestBet = (highestBet updatedGameState0) * 2
+                                 updatedGameState1 = setNthBet(updatedHighestBet, n,updatedGameState0)
+                                 updatedGameState2 = updatedGameState1 {highestBet = updatedHighestBet}
+                              in trace ("Player has enough chips to raise, new highest bet is:" ++ show updatedHighestBet)
+                              Just updatedGameState2 
+                            | playerBalance < amountToPay = Nothing
+                            where 
+                              player = getNthPlayer(gameState, n)
+                              playersCurrentBet = getNthBet(gameState,n)
+                              amountToPay = ((highestBet gameState) * 2) - playersCurrentBet
+                              playerBalance = chips player 
+
+-- raisePlayer  (player, highestBetSoFar) | chips player >= (highestBetSoFar * 2) = 
+--                                            trace ("Player has enough chips" ++ show (Just (head (updateNthPlayerMinusChips 0 [player] (highestBetSoFar * 2)))) )
+--                                             Just (head (updateNthPlayerMinusChips 0 [player] (highestBetSoFar * 2)))
+--                                        | otherwise = trace "Player has no chips" Nothing
+
+foldPlayer :: (Int, GameState) -> Maybe GameState
+foldPlayer (playerIndex,gameState) = updatedGameState
+ where 
+  nthPlayer = getNthPlayer(gameState, playerIndex)
+  updatedPlayer = nthPlayer {active = False}
+  updatedGameState = Just (setNthPlayer(updatedPlayer,playerIndex,gameState))
+
+processNthPlayer :: (PlayerAction, Int,GameState) -> GameState
+processNthPlayer (action, n, gameState) | not (active player) = gameState
+                                        | (action == Raise || action == Call) && isJust(applyActionOnPlayer) = 
+                                          fromJust(applyActionOnPlayer)
+                                        | action == Raise && isNothing(applyActionOnPlayer) = 
+                                            trace "Player ain't got no chips for a raise, trying to do a call." 
+                                            processNthPlayer (Call,n,gameState)
+                                        | action == Call && isNothing(applyActionOnPlayer) = 
+                                            trace "Player ain't go no chips for a call" processNthPlayer (Fold, n, gameState)
+                                        | action == Fold = fromJust(applyActionOnPlayer)
+                                        where
+                                          
+                                          player = trace ("Player:" ++ show( getNthPlayer(gameState, n)) ) getNthPlayer(gameState, n)
+                                          applyActionOnPlayer | action == Call = trace "Calling:" callPlayer(n, gameState)
+                                                              | action == Raise = trace "Raising:" raisePlayer(n, gameState)
+                                                              | action == Fold = trace "Folding:" foldPlayer(n, gameState)
+
+--Goes throug
+allPlayersChecked :: GameState -> Bool
+allPlayersChecked gameState = check betsAndPlayers (highestBet gameState)
+ where 
+  allBets = gameBets gameState
+  allPlayers = activePlayers gameState
+  betsAndPlayers = zip allPlayers allBets 
+  check :: [(Player, Chips)] -> Chips -> Bool
+  check [] highestBet = True
+  check ((player,pBet):restOfPlayers) highestBet | (active player) && (pBet == highestBet) = 
+                                                    check restOfPlayers highestBet
+                                                 | (active player) && (pBet /= highestBet) = 
+                                                    False
+                                                 | otherwise = check restOfPlayers highestBet
+
+
+
+-- allPlayersChecked ((x:restOfPlayers),highestBet) | chips x == highestBet = 
+--                                                  allPlayersChecked(restOfPlayers, highestBet)
+--                                                  | otherwise = False
+                                                 
+
+
+--Will take in list of players and recursively raise, bet, all in each player until all of them have 
+--folded or all of them have the same bets.
+
+--Initially called with highestBet = bigBlindRequirement as this is the highest bet, 
+--If someone raises, this highest bet should be updated.
+--As we go along, the player bets list tuple should also be updated to represent correct 
+--bets for each player.
+updatePlayersPreFlop :: (Int, GameState) -> IO GameState
+updatePlayersPreFlop (startPlayerIndex,gameState) = do
+  let retrievedHighestBet = highestBet gameState
+  let players = activePlayers gameState
+
+  --TODO: Need to add a check to see if all but one player has folded.
+  if allPlayersChecked(gameState) then
+    return gameState
+    else do
+      randomPlayerAction <- getRandomPlayerAction
+      --Will carry out a random action on nth player.
+      let newStartPlayerIndex = startPlayerIndex `mod` length players
+          updatedGameState = processNthPlayer(randomPlayerAction,newStartPlayerIndex,gameState)
+         --Updates game state after applying random action on Nth player.
+      updatePlayersPreFlop (newStartPlayerIndex + 1, updatedGameState)
+
+--Change to return GameState, temporarily says we return players.
+preFlopRound :: GameState -> IO GameState
+preFlopRound gameState = do
+  
+      --Initialise a list of length as many players there are with all 0 bets.
+  let playerBets = take (length (activePlayers gameState)) (repeat 0)
+      betsInitialisedGameState = gameState { gameBets = playerBets}
+      --Deal 2 cards to each player.
+      cardsAndPlayers = dealHoleCards(gameDeck betsInitialisedGameState) (activePlayers betsInitialisedGameState) ([],[])
+      newGameState = (betsInitialisedGameState {gameDeck = (fst cardsAndPlayers)}) {activePlayers = (snd cardsAndPlayers)}
+
+      -- newGameState0 = updateStateDeck gameState (fst cardsAndPlayers)
+      -- newGameState1= updateStatePlayers newGameState0 (snd cardsAndPlayers) 
+      newGameState2 = updateStateBet newGameState bigBlindRequirement
+      
+      --Makes guy at dealer position and updates his dealer attribute.
+      dealerPositionIndex = dealerPosition newGameState2 
+      playerAtDealerPosition = getNthPlayer (newGameState2, dealerPositionIndex)
+      updatedPlayerDealer = playerAtDealerPosition {dealer = True}
+      newGameState3 = setNthPlayer(updatedPlayerDealer, dealerPositionIndex, newGameState2)
+
+  -- done Actually set the player at dealer position to dealer attribute to true
+
+      --Get small blind and dealer position.
+      smallBlindIndex = smallBlind newGameState3
+      bigBlindIndex = bigBlind newGameState3
+      players = activePlayers newGameState3
+      --Subtract small blind fee from person small blind position
+      updatedPlayers0 = updateNthPlayerMinusChips smallBlindIndex players smallBlindRequirement
+      --Subtract big blind fee from person at big blind position
+      updatedPlayers1 = updateNthPlayerMinusChips bigBlindIndex updatedPlayers0 bigBlindRequirement
+
+      newGameState4 = updateStatePlayers newGameState3 updatedPlayers1
+    
+      --Runs preflop update on gameState
+    in updatePlayersPreFlop(bigBlindIndex + 1,newGameState4) 
+ 
+a = Player "A" [] pChips True True
+b = Player "B" [] pChips False True           
+c = Player "C" [] pChips False True
+
+d = Player "D" [] startingChips False True
+
+testPlayers :: [Player]
+testPlayers = [a,b,c,d]  
+
+startingChips :: Chips
+startingChips = 100
+
+smallBlindRequirement :: Chips
+smallBlindRequirement = 1
+
+zeroChips :: Chips
+zeroChips = 0
+
+bigBlindRequirement :: Chips
+bigBlindRequirement = smallBlindRequirement * 2
+
+initialiseGameState :: IO GameState
+initialiseGameState = do
+    shuffledDeck <- shuffledDeck
+    return $ GameState testPlayers shuffledDeck [] zeroChips [] 0 1 2 bigBlindRequirement
 
 main :: IO()
 main = do
-        displayDeck shuffledDeck
-
-
+  gameState  <- initialiseGameState
+  -- print (preFlopRound gameState)
+  action <- getRandomPlayerAction
+  updatedGameState <- preFlopRound(gameState)
+  print updatedGameState
+  putStrLn "finite"
+  
